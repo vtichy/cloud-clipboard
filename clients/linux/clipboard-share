@@ -1,0 +1,230 @@
+#!/usr/bin/env bash
+# Moves the Wayland clipboard to Cloud Clipboard and back.
+#
+#   clipboard-share push   upload the current clipboard: copied files, text, images or any other media
+#   clipboard-share pull   put the shared clip on this clipboard; files that have no clipboard form
+#                          (videos, archives, documents) are saved to Downloads and copied as a file
+#
+# Reads CLIPBOARD_SHARE_URL and CLIPBOARD_SHARE_TOKEN from ~/.config/clipboard-share/env.
+# Prints a one-line summary on success and the reason on failure.
+set -euo pipefail
+
+config_file="${XDG_CONFIG_HOME:-$HOME/.config}/clipboard-share/env"
+work_dir=$(mktemp -d)
+trap 'rm -rf "$work_dir"' EXIT
+
+fail() {
+    echo "$*" >&2
+    exit 1
+}
+
+load_config() {
+    [[ -r $config_file ]] || fail "Missing $config_file; run clients/linux/install.sh"
+    # shellcheck source=/dev/null
+    source "$config_file"
+    [[ -n ${CLIPBOARD_SHARE_URL:-} && -n ${CLIPBOARD_SHARE_TOKEN:-} ]] ||
+        fail "$config_file must set CLIPBOARD_SHARE_URL and CLIPBOARD_SHARE_TOKEN"
+}
+
+# Passes the token through a curl config on a file descriptor so it never shows up in the process list.
+api() {
+    curl --silent --show-error --connect-timeout 5 \
+        --config <(printf 'header = "Authorization: Bearer %s"\n' "$CLIPBOARD_SHARE_TOKEN") \
+        "$@"
+}
+
+human_size() {
+    numfmt --to=iec --suffix=B "$1"
+}
+
+percent_decode() {
+    python3 -c 'import sys, urllib.parse; print(urllib.parse.unquote(sys.argv[1]), end="")' "$1"
+}
+
+percent_encode() {
+    python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""), end="")' "$1"
+}
+
+percent_encode_path() {
+    python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1]), end="")' "$1"
+}
+
+# Trusts only the app's own JSON errors, so a proxy's error page is never mistaken for e.g. an empty clipboard.
+fail_with_response() {
+    local status=$1 body=$2 message
+    message=$(jq -r '.message // empty' "$body" 2>/dev/null || true)
+    fail "${message:-Unexpected answer $status from $CLIPBOARD_SHARE_URL}"
+}
+
+# --- push -----------------------------------------------------------------------------------------
+
+push() {
+    local types
+    types=$(wl-paste --list-types 2>/dev/null) || fail "The clipboard is empty"
+
+    local copied_files=() media_type
+    if grep -qx 'text/uri-list' <<<"$types"; then
+        mapfile -t copied_files < <(local_paths_from_uri_list)
+    fi
+
+    if ((${#copied_files[@]} > 0)); then
+        push_files "${copied_files[@]}"
+    elif grep -qxE 'text/plain(;charset=utf-8)?|UTF8_STRING|STRING|TEXT' <<<"$types"; then
+        push_text
+    elif media_type=$(preferred_media_type "$types"); then
+        wl-paste --type "$media_type" | upload "$media_type" ""
+    else
+        fail "Nothing on the clipboard can be shared (offered: $(tr '\n' ' ' <<<"$types"))"
+    fi
+}
+
+local_paths_from_uri_list() {
+    local uri
+    while IFS= read -r uri; do
+        uri=${uri%$'\r'}
+        [[ $uri == file://* ]] || continue
+        percent_decode "${uri#file://}"
+        echo
+    done < <(wl-paste --no-newline --type text/uri-list)
+}
+
+# Prefers PNG among images because it is what most applications paste; otherwise any binary type.
+preferred_media_type() {
+    local types=$1
+    grep -m1 -x 'image/png' <<<"$types" ||
+        grep -m1 '^image/' <<<"$types" ||
+        grep -m1 -E '^(video|audio|application)/' <<<"$types"
+}
+
+push_text() {
+    wl-paste --no-newline --type text | upload "text/plain;charset=utf-8" ""
+}
+
+push_files() {
+    local paths=("$@")
+
+    if ((${#paths[@]} == 1)) && [[ -f ${paths[0]} ]]; then
+        local file=${paths[0]} media_type
+        media_type=$(file --brief --mime-type "$file")
+        upload "$media_type" "${file##*/}" <"$file"
+        return
+    fi
+
+    local archive_name
+    if ((${#paths[@]} == 1)); then
+        archive_name="$(basename "${paths[0]}").zip"
+    else
+        archive_name="clipboard-files.zip"
+    fi
+
+    local archive="$work_dir/files.zip"
+    python3 - "$archive" "${paths[@]}" <<'PYTHON'
+import os, sys, zipfile
+
+archive, *paths = sys.argv[1:]
+with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as bundle:
+    for path in paths:
+        parent = os.path.dirname(os.path.abspath(path))
+        if os.path.isfile(path):
+            bundle.write(path, os.path.relpath(path, parent))
+            continue
+        for directory, _, files in os.walk(path):
+            for name in files:
+                full_path = os.path.join(directory, name)
+                bundle.write(full_path, os.path.relpath(full_path, parent))
+PYTHON
+    upload "application/zip" "$archive_name" <"$archive"
+}
+
+# Streams stdin to the server under the given media type and optional file name.
+upload() {
+    local media_type=$1 filename=$2
+    local url="$CLIPBOARD_SHARE_URL/api/clip"
+    [[ -n $filename ]] && url+="?filename=$(percent_encode "$filename")"
+
+    local response="$work_dir/response.json" status
+    status=$(api --upload-file - --header "Content-Type: $media_type" \
+        --output "$response" --write-out '%{http_code}' "$url") || fail "Could not reach $CLIPBOARD_SHARE_URL"
+
+    [[ $status == 201 ]] || fail_with_response "$status" "$response"
+
+    local size_bytes
+    size_bytes=$(jq -r '.sizeBytes' "$response")
+    echo "Pushed ${filename:-$(describe "$media_type")} ($(human_size "$size_bytes"))"
+}
+
+describe() {
+    case $1 in
+        text/*) echo "text" ;;
+        image/*) echo "image" ;;
+        video/*) echo "video" ;;
+        audio/*) echo "audio" ;;
+        *) echo "${1%%;*}" ;;
+    esac
+}
+
+# --- pull -----------------------------------------------------------------------------------------
+
+pull() {
+    local content="$work_dir/content"
+
+    local response
+    response=$(api --output "$content" \
+        --write-out '%{http_code}\t%{content_type}\t%header{x-clip-filename}' \
+        "$CLIPBOARD_SHARE_URL/api/clip") || fail "Could not reach $CLIPBOARD_SHARE_URL"
+
+    local status media_type encoded_filename
+    IFS=$'\t' read -r status media_type encoded_filename <<<"$response"
+    [[ $status == 200 ]] || fail_with_response "$status" "$content"
+
+    local filename=""
+    [[ -n $encoded_filename ]] && filename=$(percent_decode "$encoded_filename")
+    local size
+    size=$(human_size "$(stat --format=%s "$content")")
+
+    case $media_type in
+        text/* | image/*)
+            wl-copy --type "$media_type" <"$content"
+            echo "Pulled ${filename:-$(describe "$media_type")} ($size), ready to paste"
+            ;;
+        *)
+            local saved
+            saved=$(save_to_downloads "$content" "$filename" "$media_type")
+            wl-copy --type text/uri-list "file://$(percent_encode_path "$saved")"
+            echo "Saved $(basename "$saved") ($size) to Downloads, ready to paste as a file"
+            ;;
+    esac
+}
+
+# Moves the content into Downloads under a name that does not overwrite an existing file.
+save_to_downloads() {
+    local content=$1 filename=$2 media_type=$3
+    local downloads_dir
+    downloads_dir=$(xdg-user-dir DOWNLOAD 2>/dev/null || echo "$HOME/Downloads")
+    mkdir -p "$downloads_dir"
+
+    if [[ -z $filename ]]; then
+        local extension
+        extension=$(python3 -c 'import mimetypes, sys; print(mimetypes.guess_extension(sys.argv[1]) or ".bin", end="")' "${media_type%%;*}")
+        filename="clipboard-$(date +%Y%m%d-%H%M%S)$extension"
+    fi
+
+    local stem=${filename%.*} extension=""
+    [[ $filename == *.* ]] && extension=".${filename##*.}"
+    local target="$downloads_dir/$filename" counter=1
+    while [[ -e $target ]]; do
+        target="$downloads_dir/$stem ($counter)$extension"
+        counter=$((counter + 1))
+    done
+
+    mv "$content" "$target"
+    echo "$target"
+}
+
+# --- main -----------------------------------------------------------------------------------------
+
+case ${1:-} in
+    push) load_config && push ;;
+    pull) load_config && pull ;;
+    *) fail "Usage: clipboard-share push|pull" ;;
+esac

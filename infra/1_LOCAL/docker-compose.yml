@@ -1,0 +1,17 @@
+name: cloud-clipboard
+services:
+  backend:
+    build:
+      context: ../..
+      dockerfile: backend/Dockerfile
+    environment:
+      CLIPBOARD_TOKEN: local-token
+    volumes:
+      - ./data:/data
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: [CMD, curl, -fsS, http://localhost:8080/q/health]
+      interval: 15s
+      timeout: 5s
+      retries: 5

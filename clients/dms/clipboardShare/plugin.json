@@ -1,0 +1,15 @@
+{
+  "id": "clipboardShare",
+  "name": "Clipboard Share",
+  "description": "Push and pull the shared Cloud Clipboard: text, images, videos and files",
+  "version": "2.0.0",
+  "author": "Vladimír Tichý",
+  "type": "composite",
+  "capabilities": ["daemon", "dankbar-widget"],
+  "icon": "content_copy",
+  "components": {
+    "daemon": "./ClipboardShareDaemon.qml",
+    "widget": "./ClipboardShareWidget.qml"
+  },
+  "requires_dms": ">=2.0.0"
+}

@@ -1,0 +1,27 @@
+clipboard:
+  token: ${CLIPBOARD_TOKEN}
+  storage-directory: ${CLIPBOARD_STORAGE_DIRECTORY:/data}
+  max-size: ${CLIPBOARD_MAX_SIZE:1G}
+
+quarkus:
+  application:
+    name: cloud-clipboard
+  http:
+    port: 8080
+    limits:
+      # The store enforces the exact limit; this only stops oversized uploads before they reach it.
+      max-body-size: ${clipboard.max-size}
+  log:
+    console:
+      format: "%d{yyyy-MM-dd HH:mm:ss} %-5p [%c{2.}] %s%e%n"
+
+"%dev":
+  clipboard:
+    token: dev-token
+    storage-directory: build/clipboard-dev
+
+"%test":
+  clipboard:
+    token: test-token
+    storage-directory: build/clipboard-test
+    max-size: 1K

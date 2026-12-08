@@ -1,0 +1,406 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Cloud Clipboard</title>
+  <style>
+    :root {
+      --bg: #f6f7f9;
+      --surface: #ffffff;
+      --text: #1b1f24;
+      --muted: #5d6673;
+      --border: #dfe3e8;
+      --accent: #2f6fde;
+      --accent-text: #ffffff;
+      --danger: #c23a3a;
+      --radius: 14px;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      color: var(--text);
+      background: var(--bg);
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #111418;
+        --surface: #1a1e24;
+        --text: #e8ebef;
+        --muted: #9aa3ae;
+        --border: #2c323a;
+        --accent: #6c9cf0;
+        --accent-text: #0b1220;
+        --danger: #f07575;
+      }
+    }
+
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); }
+    main { max-width: 760px; margin: 0 auto; padding: 32px 16px 48px; display: grid; gap: 20px; }
+    header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+    h1 { margin: 0; font-size: 1.4rem; letter-spacing: -0.01em; }
+    h2 { margin: 0 0 12px; font-size: 1rem; }
+    .muted { color: var(--muted); font-size: 0.9rem; }
+
+    section {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 20px;
+    }
+
+    button, .button {
+      font: inherit;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      border-radius: 10px;
+      padding: 8px 14px;
+      cursor: pointer;
+    }
+    button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+    button.danger { color: var(--danger); }
+    button:disabled { opacity: 0.5; cursor: default; }
+    .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+
+    input, textarea {
+      font: inherit;
+      width: 100%;
+      color: var(--text);
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+    }
+    textarea { min-height: 96px; resize: vertical; }
+
+    .preview { margin-top: 14px; }
+    .preview pre {
+      margin: 0;
+      max-height: 360px;
+      overflow: auto;
+      white-space: pre-wrap;
+      word-break: break-word;
+      background: var(--bg);
+      border-radius: 10px;
+      padding: 12px;
+    }
+    .preview img, .preview video { display: block; max-width: 100%; max-height: 420px; border-radius: 10px; }
+    .preview audio { width: 100%; }
+
+    .drop {
+      border: 2px dashed var(--border);
+      border-radius: var(--radius);
+      padding: 22px;
+      text-align: center;
+      color: var(--muted);
+      transition: border-color 0.15s, background 0.15s;
+    }
+    .drop.active { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
+
+    progress { width: 100%; margin-top: 12px; }
+    #status { min-height: 1.3em; }
+    #status.error { color: var(--danger); }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Cloud Clipboard</h1>
+    <span class="muted">Paste anywhere on this page to push</span>
+  </header>
+
+  <section id="login" hidden>
+    <h2>Access token</h2>
+    <form id="login-form">
+      <input id="token-input" type="password" autocomplete="current-password" placeholder="Token" required>
+      <div class="actions"><button class="primary" type="submit">Save</button></div>
+    </form>
+  </section>
+
+  <div id="app" hidden>
+    <section>
+      <h2>Current clip</h2>
+      <div id="clip-summary" class="muted">Loading…</div>
+      <div id="clip-preview" class="preview"></div>
+      <div class="actions">
+        <button id="copy-button" class="primary" disabled>Copy</button>
+        <button id="download-button" disabled>Download</button>
+        <button id="refresh-button">Refresh</button>
+        <button id="clear-button" class="danger" disabled>Clear</button>
+      </div>
+    </section>
+
+    <section>
+      <h2>Push</h2>
+      <div id="drop-zone" class="drop">
+        Drop a file here, paste with Ctrl+V, or
+        <label class="button">choose a file<input id="file-input" type="file" hidden></label>
+      </div>
+      <textarea id="text-input" placeholder="Or type text to push" style="margin-top: 14px"></textarea>
+      <div class="actions">
+        <button id="push-text-button" class="primary">Push text</button>
+        <button id="paste-button">Push from clipboard</button>
+      </div>
+      <progress id="upload-progress" max="1" value="0" hidden></progress>
+    </section>
+
+    <div id="status" class="muted"></div>
+    <div class="actions"><button id="logout-button">Forget token</button></div>
+  </div>
+</main>
+
+<script>
+  const tokenKey = "cloud-clipboard-token";
+  const elements = Object.fromEntries(
+    [...document.querySelectorAll("[id]")].map(element => [element.id.replace(/-./g, part => part[1].toUpperCase()), element])
+  );
+
+  let currentClip = null;
+  let currentBlob = null;
+  let previewUrl = null;
+
+  function readToken() {
+    try { return localStorage.getItem(tokenKey); } catch { return null; }
+  }
+
+  function storeToken(token) {
+    try { token ? localStorage.setItem(tokenKey, token) : localStorage.removeItem(tokenKey); } catch { }
+  }
+
+  function showStatus(message, isError = false) {
+    elements.status.textContent = message;
+    elements.status.classList.toggle("error", isError);
+  }
+
+  function formatSize(bytes) {
+    const units = ["B", "KB", "MB", "GB"];
+    let size = bytes;
+    let unit = 0;
+    while (size >= 1024 && unit < units.length - 1) { size /= 1024; unit++; }
+    return `${size.toFixed(unit === 0 ? 0 : 1)} ${units[unit]}`;
+  }
+
+  async function api(path, options = {}) {
+    const response = await fetch(path, {
+      ...options,
+      headers: { ...options.headers, Authorization: `Bearer ${readToken()}` },
+      cache: "no-store",
+    });
+    if (response.status === 401) {
+      storeToken(null);
+      showLogin();
+      throw new Error("The token was rejected");
+    }
+    return response;
+  }
+
+  function showLogin() {
+    elements.login.hidden = false;
+    elements.app.hidden = true;
+  }
+
+  function showApp() {
+    elements.login.hidden = true;
+    elements.app.hidden = false;
+    refresh();
+  }
+
+  const previewLimitBytes = 25 * 1024 * 1024;
+
+  async function refresh() {
+    try {
+      const response = await api("/api/clip/metadata");
+      if (response.status === 404) return renderClip(null);
+      if (!response.ok) throw new Error(`Server answered ${response.status}`);
+
+      const clip = await response.json();
+      currentBlob = null;
+      renderClip(clip);
+    } catch (error) {
+      showStatus(error.message, true);
+    }
+  }
+
+  async function loadContent() {
+    if (currentBlob) return currentBlob;
+    const response = await api("/api/clip");
+    if (!response.ok) throw new Error(`Server answered ${response.status}`);
+    currentBlob = await response.blob();
+    return currentBlob;
+  }
+
+  async function renderClip(clip) {
+    currentClip = clip;
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    previewUrl = null;
+    elements.clipPreview.replaceChildren();
+
+    for (const button of [elements.copyButton, elements.downloadButton, elements.clearButton]) {
+      button.disabled = !clip;
+    }
+    if (!clip) {
+      elements.clipSummary.textContent = "The clipboard is empty.";
+      return;
+    }
+
+    const name = clip.filename ?? clip.mediaType.split(";")[0];
+    const pushedAt = new Date(clip.createdAt).toLocaleString();
+    elements.clipSummary.textContent = `${name} · ${formatSize(clip.sizeBytes)} · ${pushedAt}`;
+
+    const kind = clip.mediaType.split("/")[0];
+    const tag = { image: "img", video: "video", audio: "audio" }[kind];
+    if ((kind !== "text" && !tag) || clip.sizeBytes > previewLimitBytes) return;
+
+    const blob = await loadContent();
+    if (currentClip !== clip) return;
+
+    if (kind === "text") {
+      const pre = document.createElement("pre");
+      pre.textContent = await blob.text();
+      elements.clipPreview.append(pre);
+      return;
+    }
+
+    previewUrl = URL.createObjectURL(blob);
+    const media = document.createElement(tag);
+    media.src = previewUrl;
+    if (tag !== "img") media.controls = true;
+    elements.clipPreview.append(media);
+  }
+
+  async function copyCurrentClip() {
+    try {
+      if (currentClip.mediaType.startsWith("text/")) {
+        await navigator.clipboard.writeText(await (await loadContent()).text());
+      } else if (currentClip.mediaType.startsWith("image/")) {
+        await navigator.clipboard.write([new ClipboardItem({ "image/png": loadContent().then(toPng) })]);
+      } else {
+        return downloadCurrentClip();
+      }
+      showStatus("Copied to this device's clipboard");
+    } catch (error) {
+      showStatus(`Copy failed: ${error.message}`, true);
+    }
+  }
+
+  /** Browsers only accept PNG images on the clipboard. */
+  async function toPng(blob) {
+    if (blob.type === "image/png") return blob;
+    const bitmap = await createImageBitmap(blob);
+    const canvas = document.createElement("canvas");
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    canvas.getContext("2d").drawImage(bitmap, 0, 0);
+    return new Promise(resolve => canvas.toBlob(resolve, "image/png"));
+  }
+
+  async function downloadCurrentClip() {
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(await loadContent());
+    link.download = currentClip.filename ?? `clipboard.${extensionFor(currentClip.mediaType)}`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
+  }
+
+  function extensionFor(mediaType) {
+    const subtype = mediaType.split(";")[0].split("/")[1] ?? "bin";
+    return { plain: "txt", jpeg: "jpg", "svg+xml": "svg", quicktime: "mov", "octet-stream": "bin" }[subtype] ?? subtype;
+  }
+
+  /** Uses XHR rather than fetch so large videos report upload progress. */
+  function push(body, mediaType, filename) {
+    const query = filename ? `?filename=${encodeURIComponent(filename)}` : "";
+    const request = new XMLHttpRequest();
+    request.open("PUT", `/api/clip${query}`);
+    request.setRequestHeader("Authorization", `Bearer ${readToken()}`);
+    request.setRequestHeader("Content-Type", mediaType || "application/octet-stream");
+
+    elements.uploadProgress.hidden = false;
+    elements.uploadProgress.value = 0;
+    request.upload.onprogress = event => {
+      if (event.lengthComputable) elements.uploadProgress.value = event.loaded / event.total;
+    };
+    request.onloadend = () => {
+      elements.uploadProgress.hidden = true;
+      if (request.status === 201) {
+        showStatus(`Pushed ${filename ?? mediaType}`);
+        refresh();
+      } else if (request.status === 401) {
+        storeToken(null);
+        showLogin();
+      } else if (request.status === 413) {
+        showStatus("That is larger than the server accepts", true);
+      } else {
+        showStatus(`Push failed (${request.status || "network error"})`, true);
+      }
+    };
+    request.send(body);
+  }
+
+  function pushFile(file) {
+    push(file, file.type, file.name);
+  }
+
+  function pushText(text) {
+    if (text) push(text, "text/plain;charset=utf-8");
+  }
+
+  async function pushFromSystemClipboard() {
+    try {
+      const [item] = await navigator.clipboard.read();
+      const mediaType = item.types.find(type => !type.startsWith("text/")) ?? "text/plain";
+      const blob = await item.getType(mediaType);
+      mediaType === "text/plain" ? pushText(await blob.text()) : push(blob, mediaType);
+    } catch (error) {
+      showStatus(`Reading the clipboard is not allowed here: paste with Ctrl+V instead`, true);
+    }
+  }
+
+  elements.loginForm.addEventListener("submit", event => {
+    event.preventDefault();
+    storeToken(elements.tokenInput.value.trim());
+    elements.tokenInput.value = "";
+    showApp();
+  });
+
+  elements.copyButton.addEventListener("click", copyCurrentClip);
+  elements.downloadButton.addEventListener("click", downloadCurrentClip);
+  elements.refreshButton.addEventListener("click", refresh);
+  elements.clearButton.addEventListener("click", async () => {
+    await api("/api/clip", { method: "DELETE" });
+    showStatus("Cleared");
+    refresh();
+  });
+  elements.pushTextButton.addEventListener("click", () => pushText(elements.textInput.value));
+  elements.pasteButton.addEventListener("click", pushFromSystemClipboard);
+  elements.fileInput.addEventListener("change", () => elements.fileInput.files[0] && pushFile(elements.fileInput.files[0]));
+  elements.logoutButton.addEventListener("click", () => { storeToken(null); showLogin(); });
+
+  document.addEventListener("paste", event => {
+    if (elements.app.hidden || event.target === elements.textInput) return;
+    event.preventDefault();
+    const file = event.clipboardData.files[0];
+    file ? pushFile(file) : pushText(event.clipboardData.getData("text/plain"));
+  });
+
+  elements.dropZone.addEventListener("dragover", event => {
+    event.preventDefault();
+    elements.dropZone.classList.add("active");
+  });
+  elements.dropZone.addEventListener("dragleave", () => elements.dropZone.classList.remove("active"));
+  elements.dropZone.addEventListener("drop", event => {
+    event.preventDefault();
+    elements.dropZone.classList.remove("active");
+    const file = event.dataTransfer.files[0];
+    if (file) pushFile(file);
+  });
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && !elements.app.hidden) refresh();
+  });
+
+  readToken() ? showApp() : showLogin();
+</script>
+</body>
+</html>
