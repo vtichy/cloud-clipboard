@@ -7,9 +7,6 @@ import java.nio.file.Path
 @ConfigMapping(prefix = "clipboard")
 interface ClipboardConfig {
 
-    /** Shared secret every client sends as a bearer token. */
-    fun token(): String
-
     fun storageDirectory(): Path
 
     fun maxSize(): MemorySize

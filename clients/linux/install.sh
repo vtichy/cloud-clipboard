@@ -29,12 +29,14 @@ fi
 
 if [[ ! -f $config_file ]]; then
     read -rp "Server URL [$default_url]: " url
-    read -rsp "Token: " token
+    read -rp "User [clipboard]: " user
+    read -rsp "Password: " password
     echo
     mkdir -p "$(dirname "$config_file")"
     (
         umask 077
-        printf 'CLIPBOARD_SHARE_URL=%s\nCLIPBOARD_SHARE_TOKEN=%s\n' "${url:-$default_url}" "$token" >"$config_file"
+        printf 'CLIPBOARD_SHARE_URL=%s\nCLIPBOARD_SHARE_USER=%s\nCLIPBOARD_SHARE_PASSWORD=%s\n' \
+            "${url:-$default_url}" "${user:-clipboard}" "$password" >"$config_file"
     )
     echo "Wrote $config_file"
 fi

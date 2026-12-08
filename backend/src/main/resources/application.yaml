@@ -1,5 +1,6 @@
+# No authentication here: Pangolin guards the public route with basic auth
+# and the container only listens on the host's loopback interface.
 clipboard:
-  token: ${CLIPBOARD_TOKEN}
   storage-directory: ${CLIPBOARD_STORAGE_DIRECTORY:/data}
   max-size: ${CLIPBOARD_MAX_SIZE:1G}
 
@@ -17,11 +18,9 @@ quarkus:
 
 "%dev":
   clipboard:
-    token: dev-token
     storage-directory: build/clipboard-dev
 
 "%test":
   clipboard:
-    token: test-token
     storage-directory: build/clipboard-test
     max-size: 1K

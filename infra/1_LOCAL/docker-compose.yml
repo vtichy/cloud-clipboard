@@ -4,8 +4,6 @@ services:
     build:
       context: ../..
       dockerfile: backend/Dockerfile
-    environment:
-      CLIPBOARD_TOKEN: local-token
     volumes:
       - ./data:/data
     ports:

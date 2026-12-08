@@ -4,7 +4,6 @@ import io.quarkus.test.junit.QuarkusTest
 import io.restassured.RestAssured
 import io.restassured.RestAssured.given
 import io.restassured.config.EncoderConfig.encoderConfig
-import io.restassured.specification.RequestSpecification
 import org.hamcrest.Matchers.equalTo
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -22,7 +21,7 @@ class ClipResourceTest {
         RestAssured.config = RestAssured.config()
             .encoderConfig(encoderConfig().appendDefaultContentCharsetToContentTypeIfUndefined(false))
 
-        authorized().delete("/api/clip").then().statusCode(204)
+        given().delete("/api/clip").then().statusCode(204)
     }
 
     @Test
@@ -31,7 +30,7 @@ class ClipResourceTest {
 
         pushClip(text.toByteArray(), "text/plain;charset=utf-8")
 
-        val pulled = authorized().get("/api/clip").then()
+        val pulled = given().get("/api/clip").then()
             .statusCode(200)
             .header("Content-Type", "text/plain;charset=utf-8")
             .extract().asByteArray()
@@ -42,7 +41,7 @@ class ClipResourceTest {
     fun `returns a pushed image with its media type and filename`() {
         pushClip(pngBytes, "image/png", filename = "screen shot.png")
 
-        val pulled = authorized().get("/api/clip").then()
+        val pulled = given().get("/api/clip").then()
             .statusCode(200)
             .header("Content-Type", "image/png")
             .header("Content-Length", pngBytes.size.toString())
@@ -56,7 +55,7 @@ class ClipResourceTest {
     fun `describes the current clip without downloading it`() {
         pushClip(pngBytes, "video/mp4", filename = "clip.mp4")
 
-        authorized().get("/api/clip/metadata").then()
+        given().get("/api/clip/metadata").then()
             .statusCode(200)
             .body("mediaType", equalTo("video/mp4"))
             .body("filename", equalTo("clip.mp4"))
@@ -68,60 +67,51 @@ class ClipResourceTest {
         pushClip("older".toByteArray(), "text/plain")
         pushClip("newer".toByteArray(), "text/plain")
 
-        authorized().get("/api/clip").then().statusCode(200).body(equalTo("newer"))
+        given().get("/api/clip").then().statusCode(200).body(equalTo("newer"))
     }
 
     @Test
     fun `keeps only the file name when a path is submitted`() {
         pushClip(pngBytes, "image/png", filename = "../../etc/passwd")
 
-        authorized().get("/api/clip/metadata").then().body("filename", equalTo("passwd"))
+        given().get("/api/clip/metadata").then().body("filename", equalTo("passwd"))
     }
 
     @Test
     fun `stores uploads without a media type as binary data`() {
-        authorized().body(pngBytes).put("/api/clip").then().statusCode(201)
+        given().body(pngBytes).put("/api/clip").then().statusCode(201)
 
-        authorized().get("/api/clip").then().header("Content-Type", "application/octet-stream")
+        given().get("/api/clip").then().header("Content-Type", "application/octet-stream")
     }
 
     @Test
     fun `reports an empty clipboard after it is cleared`() {
         pushClip("secret".toByteArray(), "text/plain")
 
-        authorized().delete("/api/clip").then().statusCode(204)
+        given().delete("/api/clip").then().statusCode(204)
 
-        authorized().get("/api/clip").then().statusCode(404)
-        authorized().get("/api/clip/metadata").then().statusCode(404)
+        given().get("/api/clip").then().statusCode(404)
+        given().get("/api/clip/metadata").then().statusCode(404)
     }
 
     @Test
     fun `rejects a clip over the size limit and keeps the previous one`() {
         pushClip("kept".toByteArray(), "text/plain")
 
-        authorized().contentType("application/octet-stream").body(ByteArray(2048)).put("/api/clip").then()
+        given().contentType("application/octet-stream").body(ByteArray(2048)).put("/api/clip").then()
             .statusCode(413)
 
-        authorized().get("/api/clip").then().statusCode(200).body(equalTo("kept"))
+        given().get("/api/clip").then().statusCode(200).body(equalTo("kept"))
     }
 
     @Test
-    fun `rejects requests without the token`() {
-        given().get("/api/clip").then().statusCode(401)
-        given().auth().oauth2("wrong-token").contentType("text/plain").body("intrusion").put("/api/clip").then()
-            .statusCode(401)
-    }
-
-    @Test
-    fun `serves the web page without the token`() {
+    fun `serves the web page`() {
         given().get("/").then().statusCode(200).header("Content-Type", "text/html;charset=UTF-8")
     }
 
     private fun pushClip(content: ByteArray, mediaType: String, filename: String? = null) {
-        val request = authorized().contentType(mediaType).body(content)
+        val request = given().contentType(mediaType).body(content)
         filename?.let { request.queryParam("filename", it) }
         request.put("/api/clip").then().statusCode(201)
     }
-
-    private fun authorized(): RequestSpecification = given().auth().oauth2("test-token")
 }

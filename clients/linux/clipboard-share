@@ -5,7 +5,8 @@
 #   clipboard-share pull   put the shared clip on this clipboard; files that have no clipboard form
 #                          (videos, archives, documents) are saved to Downloads and copied as a file
 #
-# Reads CLIPBOARD_SHARE_URL and CLIPBOARD_SHARE_TOKEN from ~/.config/clipboard-share/env.
+# Reads CLIPBOARD_SHARE_URL, CLIPBOARD_SHARE_USER and CLIPBOARD_SHARE_PASSWORD (Pangolin basic auth)
+# from ~/.config/clipboard-share/env.
 # Prints a one-line summary on success and the reason on failure.
 set -euo pipefail
 
@@ -22,14 +23,14 @@ load_config() {
     [[ -r $config_file ]] || fail "Missing $config_file; run clients/linux/install.sh"
     # shellcheck source=/dev/null
     source "$config_file"
-    [[ -n ${CLIPBOARD_SHARE_URL:-} && -n ${CLIPBOARD_SHARE_TOKEN:-} ]] ||
-        fail "$config_file must set CLIPBOARD_SHARE_URL and CLIPBOARD_SHARE_TOKEN"
+    [[ -n ${CLIPBOARD_SHARE_URL:-} && -n ${CLIPBOARD_SHARE_USER:-} && -n ${CLIPBOARD_SHARE_PASSWORD:-} ]] ||
+        fail "$config_file must set CLIPBOARD_SHARE_URL, CLIPBOARD_SHARE_USER and CLIPBOARD_SHARE_PASSWORD"
 }
 
-# Passes the token through a curl config on a file descriptor so it never shows up in the process list.
+# Passes the credentials through a curl config on a file descriptor so they never show up in the process list.
 api() {
     curl --silent --show-error --connect-timeout 5 \
-        --config <(printf 'header = "Authorization: Bearer %s"\n' "$CLIPBOARD_SHARE_TOKEN") \
+        --config <(printf 'user = "%s:%s"\n' "$CLIPBOARD_SHARE_USER" "$CLIPBOARD_SHARE_PASSWORD") \
         "$@"
 }
 
@@ -52,6 +53,7 @@ percent_encode_path() {
 # Trusts only the app's own JSON errors, so a proxy's error page is never mistaken for e.g. an empty clipboard.
 fail_with_response() {
     local status=$1 body=$2 message
+    [[ $status == 401 ]] && fail "$CLIPBOARD_SHARE_URL rejected the user name or password"
     message=$(jq -r '.message // empty' "$body" 2>/dev/null || true)
     fail "${message:-Unexpected answer $status from $CLIPBOARD_SHARE_URL}"
 }

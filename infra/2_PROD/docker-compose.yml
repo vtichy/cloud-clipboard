@@ -3,21 +3,9 @@ services:
   backend:
     image: ghcr.io/vtichy/cloud-clipboard/backend:${IMAGE_TAG:-latest}
     restart: unless-stopped
-    env_file: ./env/backend.env
     volumes:
       - ./data:/data
     ports: ["127.0.0.1:9003:8080"]
-    labels:
-      # Pangolin blueprint, applied by the host's newt: publish the app without Pangolin SSO,
-      # because every client authenticates with the app's own bearer token.
-      pangolin.public-resources.cloud-clipboard.name: Cloud Clipboard
-      pangolin.public-resources.cloud-clipboard.protocol: http
-      pangolin.public-resources.cloud-clipboard.full-domain: clipboard.cloud.vtichy.com
-      pangolin.public-resources.cloud-clipboard.ssl: "true"
-      pangolin.public-resources.cloud-clipboard.auth.sso-enabled: "false"
-      pangolin.public-resources.cloud-clipboard.targets[0].method: http
-      pangolin.public-resources.cloud-clipboard.targets[0].hostname: localhost
-      pangolin.public-resources.cloud-clipboard.targets[0].port: "9003"
     mem_limit: 384m
     healthcheck:
       test: [CMD, curl, -fsS, http://localhost:8080/q/health]

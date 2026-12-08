@@ -1,0 +1,19 @@
+# Publishes the app through Pangolin. Basic auth is the only gate in front of the app,
+# so SSO stays off and every client sends the same user name and password.
+public-resources:
+  cloud-clipboard:
+    name: Cloud Clipboard
+    protocol: http
+    full-domain: clipboard.cloud.vtichy.com
+    ssl: true
+    auth:
+      sso-enabled: false
+      basic-auth:
+        user: ${CLIPBOARD_SHARE_USER}
+        password: ${CLIPBOARD_SHARE_PASSWORD}
+    targets:
+      # The "docker" site, the newt tunnel on docker.home.
+      - site: foolhardy-physalaemus-nattereri
+        method: http
+        hostname: localhost
+        port: 9003

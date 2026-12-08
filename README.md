@@ -11,7 +11,8 @@ whole set of copied files) and pull it on another device, ready to paste.
 
 ## API
 
-Every `/api` request needs `Authorization: Bearer <token>`.
+Pangolin protects the whole site with basic auth (user `clipboard`), so every request needs
+`Authorization: Basic <base64 of user:password>`. Browsers ask for it once.
 
 | Request | Result |
 | --- | --- |
@@ -29,7 +30,7 @@ clients/linux/install.sh
 ```
 
 The installer links `~/.local/bin/clipboard-share` to this checkout, copies the DMS plugin (run it again after
-changing the plugin) and asks for the server URL and token, which it keeps in `~/.config/clipboard-share/env`. Enable **Clipboard Share** in DMS
+changing the plugin) and asks for the server URL, user and password, which it keeps in `~/.config/clipboard-share/env`. Enable **Clipboard Share** in DMS
 Settings → Plugins and add it to the bar.
 
 What gets pushed, in order of preference:
@@ -53,27 +54,29 @@ Mod+Alt+V repeat=false hotkey-overlay-title="Pull Clipboard" { spawn "dms" "ipc"
 
 ## iPhone Shortcuts
 
+Both use the header `Authorization: Basic <base64 of clipboard:password>`; `echo -n clipboard:<password> | base64`
+prints the value.
+
 **Push clipboard**: *Get Clipboard* → *Get Contents of URL* with `https://clipboard.cloud.vtichy.com/api/clip`,
-method **PUT**, header `Authorization: Bearer <token>`, request body **File** set to *Clipboard*.
+method **PUT**, the header above, request body **File** set to *Clipboard*.
 
 **Pull clipboard**: *Get Contents of URL* with `https://clipboard.cloud.vtichy.com/api/clip`, method **GET**,
-header `Authorization: Bearer <token>` → *Copy to Clipboard* with *Contents of URL*.
+the header above → *Copy to Clipboard* with *Contents of URL*.
 
 ## Development
 
 ```bash
-cd backend && ./gradlew quarkusDev     # http://localhost:8080, token dev-token
+cd backend && ./gradlew quarkusDev     # http://localhost:8080
 cd backend && ./gradlew test
-cd infra/1_LOCAL && docker compose up --build   # token local-token
+cd infra/1_LOCAL && docker compose up --build
 ```
 
 ## Production
 
-- Runs on `docker.home` from `/opt/github-deployed/clipboard`: `docker-compose.yml` is installed by CI,
-  `env/backend.env` holds `CLIPBOARD_TOKEN` and `data/` holds the current clip.
+- Runs on `docker.home` from `/opt/github-deployed/clipboard`: CI installs `docker-compose.yml` there and `data/`
+  holds the current clip. The container listens only on `127.0.0.1:9003`.
 - Every push to `main` builds and tests, publishes `ghcr.io/vtichy/cloud-clipboard/backend` and deploys through
   the repository's self-hosted runner on `docker.home`.
-- Pangolin publishes `clipboard.cloud.vtichy.com` from the labels in `infra/2_PROD/docker-compose.yml`. The
-  host's newt reads them through its Docker socket (`newt --docker-socket unix:///var/run/docker.sock`).
-- To rotate the token, edit `env/backend.env`, run `sudo docker compose up -d` in the deployment directory and
-  update every client.
+- Pangolin publishes `clipboard.cloud.vtichy.com` with basic auth, defined in
+  `infra/2_PROD/pangolin-blueprint.yaml`. After changing it or the password in `~/.config/clipboard-share/env`,
+  apply it with `infra/2_PROD/apply-pangolin-blueprint.sh <file with PANGOLIN_EMAIL and PANGOLIN_PASSWORD>`.
