@@ -79,4 +79,10 @@ cd infra/1_LOCAL && docker compose up --build
   the repository's self-hosted runner on `docker.home`.
 - Pangolin publishes `clipboard.cloud.vtichy.com` with basic auth, defined in
   `infra/2_PROD/pangolin-blueprint.yaml`. After changing it or the password in `~/.config/clipboard-share/env`,
-  apply it with `infra/2_PROD/apply-pangolin-blueprint.sh <file with PANGOLIN_EMAIL and PANGOLIN_PASSWORD>`.
+  apply it with the Pangolin CLI (logged in to the `personal` org):
+
+  ```bash
+  set -a; . ~/.config/clipboard-share/env; set +a
+  envsubst '$CLIPBOARD_SHARE_USER $CLIPBOARD_SHARE_PASSWORD' < infra/2_PROD/pangolin-blueprint.yaml |
+      pangolin apply blueprint --name cloud-clipboard -f -
+  ```
