@@ -1,0 +1,9 @@
+.git
+.idea
+**/.gradle
+**/build
+!backend/build
+backend/build/*
+!backend/build/*-runner.jar
+clients
+infra

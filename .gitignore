@@ -1,0 +1,5 @@
+.env
+.gradle/
+.idea/
+**/build/
+infra/1_LOCAL/data/

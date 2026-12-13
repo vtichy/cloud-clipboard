@@ -1,0 +1,17 @@
+name: clipboard
+services:
+  backend:
+    image: ghcr.io/vtichy/cloud-clipboard/backend:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    volumes:
+      - ./data:/data
+    ports: ["127.0.0.1:9003:8080"]
+    mem_limit: 384m
+    healthcheck:
+      test: [CMD, curl, -fsS, http://localhost:8080/q/health]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+    logging:
+      options: {max-size: 10m, max-file: "2"}
